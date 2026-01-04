@@ -38,7 +38,8 @@ Mitos requires:
 2. Run the following commands from the root of the MemAxes source:
    ```bash
    $> mkdir build && cd build
-   $> cmake -DCMAKE_INSTALL_PREFIX=/path/to/install/location ..
+   $> source ../../oneapi-tbb-2022.2.0-lin/oneapi-tbb-2022.2.0/env/vars.sh                                                                                              # depends on the tbb install path ofc
+   $> cmake -DCMAKE_INSTALL_PREFIX=../install -DCMAKE_PREFIX_PATH=/home/lay/code/bachelor/dyninst/install ..
    $> make
    $> make install
    ```
@@ -102,6 +103,10 @@ The default installation of `mitos` will be configured for Intel based **Precise
 # Execution
 
 This section highlights different ways of executing `mitos`. For example usage, see [examples/README.md](examples/README.md). 
+
+Make sure the library path is properly setup:
+1. source the tbb vars
+2. make sure the mitos and dyninst library install directories are added to the library path (`export LD_LIBRARY_PATH=~/code/bachelor/mitos/install/lib/:~/code/bachelor/dyninst/install/lib/:$LD_LIBRARY_PATH`)
 
 ## Mitosrun
 

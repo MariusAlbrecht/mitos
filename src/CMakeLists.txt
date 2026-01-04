@@ -26,16 +26,39 @@ add_executable(mitos_omp_post_process mitos_omp_post_process.cpp)
 # Linkage
 target_link_libraries(mitos mitoshooks numa hwloc ${CMAKE_THREAD_LIBS_INIT} stdc++fs)
 target_link_libraries(mitosrun mitos)
-target_link_libraries(mitos_omp_post_process mitos common)
+target_link_libraries(mitos_omp_post_process mitos)
 target_link_libraries(mitoshooks dl)
 
 if(MPI_FOUND)
-    target_link_libraries(mitos ${MPI_LIBRARIES})
+        target_link_libraries(mitos ${MPI_LIBRARIES})
 endif()
 
 if(Dyninst_FOUND)
-    target_link_libraries(mitos symtabAPI instructionAPI parseAPI)
+    target_link_libraries(mitos Dyninst::symtabAPI Dyninst::instructionAPI Dyninst::parseAPI)
+target_link_libraries(mitos_omp_post_process mitos Dyninst::common)
 endif()
+
+# Find and link libpfm (perfmon). libpfm4-dev must be installed.
+find_path(LIBPFM_INCLUDE_DIR
+        NAMES perfmon/pfmlib.h
+        PATHS /usr/include /usr/local/include /usr/include/x86_64-linux-gnu
+)
+
+if(NOT LIBPFM_INCLUDE_DIR)
+        message(FATAL_ERROR "libpfm headers not found (perfmon/pfmlib.h). Install libpfm4-dev.")
+endif()
+
+find_library(LIBPFM_LIBRARY
+        NAMES pfm libpfm
+        PATHS /usr/lib /usr/local/lib /usr/lib/x86_64-linux-gnu
+)
+
+if(NOT LIBPFM_LIBRARY)
+        message(FATAL_ERROR "libpfm library not found (libpfm). Install libpfm4.")
+endif()
+
+include_directories(${LIBPFM_INCLUDE_DIR})
+target_link_libraries(mitos ${LIBPFM_LIBRARY})
 
 
 # Install

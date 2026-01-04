@@ -7,6 +7,8 @@
 #include <iostream>
 #include <sstream>
 #include <regex>
+#include <perfmon/pfmlib.h>
+#include <perfmon/pfmlib_perf_event.h>
 #define COUNTER_THRESHOLD 250
 thread_local static threadsmpl tsmp;
 
@@ -53,17 +55,7 @@ int get_psr() {
     return std::stoi( str_output_regex );
 }
 
-// perf_event_open system call
-int perf_event_open(struct perf_event_attr *attr,
-                    pid_t pid, int cpu, int group_fd,
-                    unsigned long flags)
-{
-#if  defined(USE_IBS_FETCH) || defined(USE_IBS_OP)
-    return syscall(__NR_perf_event_open, attr, -1, cpu, group_fd, flags); // for IBS: monitor all processes, single process monitoring unavailable
-#else // PEBS (Intel)
-    return syscall(__NR_perf_event_open, attr, pid, cpu, group_fd, flags);
-#endif // USE_IBS_FETCH || USE_IBS_OP
-}
+// use system-provided perf_event_open (declared in perfmon/perf_event.h)
 
 void threadsmpl::update_sampling_events_ibs() {
     int ret = 1;
@@ -269,68 +261,96 @@ void procsmpl::init_attrs_ibs() {
 #else //PEBS
     void procsmpl::init_attrs_pebs()
     {
+        int ret = pfm_initialize();
+        if (ret != PFM_SUCCESS) {
+            std::cerr << "[Mitos] libpfm initialization failed: " << pfm_strerror(ret) << "\n";
+            std::abort();
+        }
+
+        const char *event_names[2] = {
+            "MEM_TRANS_RETIRED:LATENCY_ABOVE_THRESHOLD",
+            "MEM_UOPS_RETIRED:ALL_STORES"
+        };
+
         num_attrs = 2;
-        attrs = (struct perf_event_attr*)malloc(num_attrs*sizeof(struct perf_event_attr));
-        num_attrs = 1;
-
-        struct perf_event_attr attr;
-        memset(&attr, 0, sizeof(struct perf_event_attr));
-        attr.size = sizeof(struct perf_event_attr);
-
-        attr.mmap = 1;
-        attr.mmap_data = 1;
-        attr.comm = 1;
-        attr.exclude_user = 0;
-        attr.exclude_kernel = 0;
-        attr.exclude_hv = 0;
-        attr.exclude_idle = 0;
-        attr.exclude_host = 0;
-        attr.exclude_guest = 1;
-        attr.exclusive = 0;
-        attr.pinned = 0;
-        attr.sample_id_all = 0;
-        attr.wakeup_events = 1;
-
-        if(use_frequency)
-        {
-            attr.sample_freq = sample_frequency;
-            attr.freq = 1;
-        }
-        else
-        {
-            attr.sample_period = sample_period;
-            attr.freq = 0;
+        attrs = (struct perf_event_attr*)malloc(num_attrs * sizeof(struct perf_event_attr));
+        if (!attrs) {
+            perror("malloc attrs");
+            std::abort();
         }
 
-        attr.sample_type =
-            PERF_SAMPLE_IP |
-            PERF_SAMPLE_STREAM_ID |
-            PERF_SAMPLE_TIME |
-            PERF_SAMPLE_TID |
-            PERF_SAMPLE_CPU |
-            PERF_SAMPLE_ADDR |
-            PERF_SAMPLE_WEIGHT |
-            PERF_SAMPLE_TRANSACTION |
-            PERF_SAMPLE_DATA_SRC;
+        for (int i = 0; i < num_attrs; ++i) {
+            struct perf_event_attr attr;
+            memset(&attr, 0, sizeof(attr));
+            attr.size = sizeof(struct perf_event_attr);
 
-        attr.type = PERF_TYPE_RAW;
+            /* common flags retained from previous implementation */
+            attr.mmap = 1;
+            attr.mmap_data = 1;
+            attr.comm = 1;
+            attr.exclude_user = 0;
+            attr.exclude_kernel = 0;
+            attr.exclude_hv = 0;
+            attr.exclude_idle = 0;
+            attr.exclude_host = 0;
+            attr.exclude_guest = 1;
+            attr.exclusive = 0;
+            attr.pinned = 0;
+            attr.sample_id_all = 0;
+            attr.wakeup_events = 1;
 
-        // Set up load sampling
-        attr.type = PERF_TYPE_RAW;
-        attr.config = 0x5101cd;          // MEM_TRANS_RETIRED:LATENCY_THRESHOLD
-        attr.config1 = sample_latency_threshold;
-        attr.precise_ip = 2;
-        attr.disabled = 1;              // Event group leader starts disabled
+            if(use_frequency)
+            {
+                attr.sample_freq = sample_frequency;
+                attr.freq = 1;
+            }
+            else
+            {
+                attr.sample_period = sample_period;
+                attr.freq = 0;
+            }
 
-        attrs[0] = attr;
+            attr.sample_type =
+                PERF_SAMPLE_IP |
+                PERF_SAMPLE_STREAM_ID |
+                PERF_SAMPLE_TIME |
+                PERF_SAMPLE_TID |
+                PERF_SAMPLE_CPU |
+                PERF_SAMPLE_ADDR |
+                PERF_SAMPLE_WEIGHT |
+                PERF_SAMPLE_TRANSACTION |
+                PERF_SAMPLE_DATA_SRC;
 
-        // Set up store sampling
-        attr.config = 0x5382d0;         // MEM_UOPS_RETIRED:ALL_STORES
-        attr.config1 = 0;
-        attr.precise_ip = 2;
-        attr.disabled = 0;              // Event group follower starts enabled
+            /* Ask libpfm to encode the human-readable event into attr for perf_event */
+            pfm_perf_encode_arg_t pfm_arg;
+            memset(&pfm_arg, 0, sizeof(pfm_arg));
+            pfm_arg.size = sizeof(pfm_arg);
+            pfm_arg.attr = &attr;
+            /* let libpfm optionally return an allocated string; start with NULL */
+            char *out_fstr = NULL;
+            pfm_arg.fstr = &out_fstr;
 
-        attrs[1] = attr;
+            ret = pfm_get_os_event_encoding(event_names[i], PFM_PLM0|PFM_PLM3, PFM_OS_PERF_EVENT, &pfm_arg);
+            if (ret != PFM_SUCCESS) {
+                std::cerr << "[Mitos] libpfm encode failed for " << event_names[i]
+                          << ": " << pfm_strerror(ret) << "\n";
+                std::abort();
+            }
+
+            /* preserve precise_ip and leader/follower disabled semantics */
+            attr.precise_ip = 2;
+            if (i == 0) {
+                /* leader: start disabled */
+                attr.disabled = 1;
+                if (attr.config1 == 0)
+                    attr.config1 = sample_latency_threshold;
+            } else {
+                /* follower: enabled */
+                attr.disabled = 0;
+            }
+
+            attrs[i] = attr;
+        }
     }
 #endif // USE_IBS_FETCH || USE_IBS_OP
 
