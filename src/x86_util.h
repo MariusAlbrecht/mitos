@@ -13,8 +13,7 @@ using namespace InstructionAPI;
 size_t getReadSize(Instruction ins)
 {
     // Get all read operands and their expressions
-    vector<Operand> opds;
-    ins.getOperands(opds);
+    vector<Operand> opds = ins.getallOperands();
     set<Expression::Ptr> memAccessors;
     for(int i=0; i<opds.size(); i++)
     {
