@@ -188,73 +188,146 @@ int get_num_cores() {
 
 #if defined(USE_IBS_FETCH) || defined(USE_IBS_OP)
 
-void procsmpl::set_attrs_ibs(struct perf_event_attr* attr) {
-    memset(attr, 0, sizeof(struct perf_event_attr));
-    attr->size = sizeof(struct perf_event_attr);
+// void procsmpl::set_attrs_ibs(struct perf_event_attr* attr) {
+//     memset(attr, 0, sizeof(struct perf_event_attr));
+//     attr->size = sizeof(struct perf_event_attr);
 
-#ifdef USE_IBS_FETCH
-    attr->type = 8; // IBS_Fetch
-    attr->config = (1ULL<<57);
-#endif // USE_IBS_FETCH
-#ifdef USE_IBS_OP
-    attr->type = 9;
-            // Setting this bit in config enables sampling every sample_period ops.
-            // Leaving it unset will take an IBS sample every sample_period cycles
-            // https://github.com/jlgreathouse/AMD_IBS_Toolkit/blob/master/ibs_with_perf_events.txt#L151
-            attr->config = 0; // (1ULL<<19);
-#endif // USE_IBS_OP
-    attr->read_format = 0;
-    attr->sample_type = PERF_SAMPLE_RAW
-                       | PERF_SAMPLE_CPU
-                       | PERF_SAMPLE_IP
-                       | PERF_SAMPLE_TID
-                       | PERF_SAMPLE_STREAM_ID
-                       | PERF_SAMPLE_TIME
-                       | PERF_SAMPLE_PERIOD
-                       | PERF_SAMPLE_ADDR
-                       | PERF_SAMPLE_WEIGHT;
-    //                 | PERF_SAMPLE_DATA_SRC;
-    attr->disabled = 1;
-    attr->inherit = 1;
-    attr->precise_ip = 2;
-    attr->sample_id_all = 1;
-    attr->pinned = 0;
-    attr->exclusive = 0;
-    attr->exclude_user = 0;
-    attr->exclude_kernel = 0;
-    attr->exclude_hv = 0;
-    attr->exclude_idle = 0;
-    attr->mmap = 1;
-    attr->comm_exec = 1;
-    attr->comm = 1;
-    attr->task = 1;
-    //attr->freq = 0;
-    if(use_frequency)
-    {
-        attr->sample_freq = sample_frequency;
-        attr->freq = 1;
-    }
-    else
-    {
-        attr->sample_period = sample_period;
-        attr->freq = 0;
-    }
-}
+// #ifdef USE_IBS_FETCH
+//     attr->type = 8; // IBS_Fetch
+//     attr->config = (1ULL<<57);
+// #endif // USE_IBS_FETCH
+// #ifdef USE_IBS_OP
+//     attr->type = 9;
+//             // Setting this bit in config enables sampling every sample_period ops.
+//             // Leaving it unset will take an IBS sample every sample_period cycles
+//             // https://github.com/jlgreathouse/AMD_IBS_Toolkit/blob/master/ibs_with_perf_events.txt#L151
+//             attr->config = 0; // (1ULL<<19);
+// #endif // USE_IBS_OP
+//     attr->read_format = 0;
+//     attr->sample_type = PERF_SAMPLE_RAW
+//                        | PERF_SAMPLE_CPU
+//                        | PERF_SAMPLE_IP
+//                        | PERF_SAMPLE_TID
+//                        | PERF_SAMPLE_STREAM_ID
+//                        | PERF_SAMPLE_TIME
+//                        | PERF_SAMPLE_PERIOD
+//                        | PERF_SAMPLE_ADDR
+//                        | PERF_SAMPLE_WEIGHT;
+//     //                 | PERF_SAMPLE_DATA_SRC;
+//     attr->disabled = 1;
+//     attr->inherit = 1;
+//     attr->precise_ip = 2;
+//     attr->sample_id_all = 1;
+//     attr->pinned = 0;
+//     attr->exclusive = 0;
+//     attr->exclude_user = 0;
+//     attr->exclude_kernel = 0;
+//     attr->exclude_hv = 0;
+//     attr->exclude_idle = 0;
+//     attr->mmap = 1;
+//     attr->comm_exec = 1;
+//     attr->comm = 1;
+//     attr->task = 1;
+//     //attr->freq = 0;
+//     if(use_frequency)
+//     {
+//         attr->sample_freq = sample_frequency;
+//         attr->freq = 1;
+//     }
+//     else
+//     {
+//         attr->sample_period = sample_period;
+//         attr->freq = 0;
+//     }
+// }
 
 void procsmpl::init_attrs_ibs() {
+    int ret = pfm_initialize();
+    if (ret != PFM_SUCCESS) {
+        std::cerr << "[Mitos] libpfm initialization failed: " << pfm_strerror(ret) << "\n";
+        std::abort();
+    }
+
     num_attrs = 1;
 
 #if defined(USE_IBS_ALL_ON) || defined(USE_IBS_THREAD_MIGRATION)
     // if ALL_ON or Selective On
     num_attrs = get_num_cores();
     LOG_HIGH("procsmpl.cpp:init_attrs_ibs(), Amount CPUs: " << num_attrs);
-
 #endif // USE_IBS_ALL_ON || USE_IBS_THREAD_MIGRATION
+
     attrs = (struct perf_event_attr*)malloc(num_attrs*sizeof(struct perf_event_attr));
-    for (int i = 0; i< num_attrs; i++) {
+
+    const char *event_name = NULL;
+#if defined(USE_IBS_FETCH)
+    event_name = "IBS_FETCH";
+#elif defined(USE_IBS_OP)
+    event_name = "IBS_OP";
+#else
+    event_name = "IBS_FETCH"; /* fallback */
+#endif
+
+    for (int i = 0; i < num_attrs; i++) {
         LOG_HIGH("procsmpl.cpp:init_attrs_ibs(), perf_event_attr: " << i);
         struct perf_event_attr attr;
-        set_attrs_ibs(&attr);
+        memset(&attr, 0, sizeof(attr));
+        attr.size = sizeof(struct perf_event_attr);
+
+        /* common flags for IBS monitoring */
+        attr.mmap = 1;
+        attr.mmap_data = 1;
+        attr.comm = 1;
+        attr.exclude_user = 0;
+        attr.exclude_kernel = 0;
+        attr.exclude_hv = 0;
+        attr.exclude_idle = 0;
+        attr.exclude_host = 0;
+        attr.exclude_guest = 1;
+        attr.exclusive = 0;
+        attr.pinned = 0;
+        attr.sample_id_all = 0;
+        attr.wakeup_events = 1;
+
+        if (use_frequency) {
+            attr.sample_freq = sample_frequency;
+            attr.freq = 1;
+        } else {
+            attr.sample_period = sample_period;
+            attr.freq = 0;
+        }
+
+        attr.sample_type =
+            PERF_SAMPLE_RAW |
+            PERF_SAMPLE_CPU |
+            PERF_SAMPLE_IP |
+            PERF_SAMPLE_TID |
+            PERF_SAMPLE_STREAM_ID |
+            PERF_SAMPLE_TIME |
+            PERF_SAMPLE_PERIOD |
+            PERF_SAMPLE_ADDR |
+            PERF_SAMPLE_WEIGHT;
+//          | PERF_SAMPLE_DATA_SRC;
+
+        /* Ask libpfm to encode the requested IBS event into the perf_event_attr */
+        pfm_perf_encode_arg_t pfm_arg;
+        memset(&pfm_arg, 0, sizeof(pfm_arg));
+        pfm_arg.size = sizeof(pfm_arg);
+        pfm_arg.attr = &attr;
+        char *out_fstr = NULL;
+        pfm_arg.fstr = &out_fstr;
+
+        ret = pfm_get_os_event_encoding(event_name, PFM_PLM0 | PFM_PLM3, PFM_OS_PERF_EVENT, &pfm_arg);
+        if (ret != PFM_SUCCESS) {
+            std::cerr << "[Mitos] libpfm encode failed for " << event_name
+                      << ": " << pfm_strerror(ret) << "\n";
+            std::abort();
+        }
+
+        /* preserve precise_ip and leader/follower semantics if applicable */
+        attr.precise_ip = 2;
+        /* By default start disabled; runtime enables the per-core events */
+        attr.disabled = 1;
+
         attrs[i] = attr;
     }
 }
